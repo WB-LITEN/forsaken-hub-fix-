@@ -1,7 +1,6 @@
 --[[
     ANIMAL HUB PREMIUM - OPTIMIZED
     Atalho: Right Shift | Fechar: Botão X
-    FIXED: SURVIVALS + KILLERS
 ]]
 
 local Players = game:GetService("Players")
@@ -30,13 +29,11 @@ local Config = {
 	FullBright = false,
 	KillerESP = false,
 	SurvivorESP = false,
+	PlayerInfoESP = false,
 	ItemESP = false,
 	GeneratorESP = false,
 	HitboxESP = false,
-	PlayerInfoESP = false,
 	ShowStats = false,
-	DistanceESP = false,
-	AntiLag = false,
 
 	-- MOVEMENT
 	Speed = 16,
@@ -48,12 +45,7 @@ local Config = {
 	NoCooldown = false,
 	AutoCleanStatus = false,
 	AutoHeal = false,
-
-	-- CHARACTER PICK
-	SelectedSurvivor = "Chance",
-	SelectedKiller = "Jason",
-	RequestedCharacter = "",
-	PlayAsRole = "Survivor"
+	AutoBlock = false
 }
 
 local Theme = {
@@ -77,53 +69,9 @@ local ActiveGeneratorESP = {}
 local ModifiedHitboxes = {}
 local SprintingCache = nil
 local StatsLabel = nil
-
-local SurvivorNames = {
-	"Builderman",
-	"Shedletsky",
-	"007n7",
-	"#SWATOfficer",
-	"Taph",
-	"Chance",
-	"TwoTime",
-	"Guest1337",
-	"#MArtist",
-	"Elliot",
-	"Veeronica",
-	"!NoobTheWorld",
-	"JaneDoe",
-	"Noob",
-	"Dusekkar",
-	"1xFunny",
-	"c00lkiddFunny",
-	"JohnDoeFunny"
-}
-
-local KillerNames = {
-	"Jason",
-	"Noli",
-	"!slasher_FRIDAY",
-	"!Brimstone",
-	"Erlking",
-	"!Sancho",
-	"!SukunaKiller",
-	"Sixer",
-	"!OgGubby",
-	"Nosferatu",
-	"!Horse",
-	"!Fog",
-	"!Skinwalker",
-	"!JohnDoe_MARCH",
-	"1x1x1x1",
-	"ShedletskyFunny",
-	"Slasher",
-	"c00lkidd",
-	"JohnDoe"
-}
-
-local CharacterOverrides = {
-	Survivor = {},
-	Killer = {}
+local AutoBlockState = {
+	Holding = false,
+	LastTry = 0
 }
 
 ---------------------------------------------------------
@@ -157,7 +105,11 @@ local function GetRootPart(model)
 	end
 
 	if model:IsA("Model") then
-		return model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+		return model.PrimaryPart
+			or model:FindFirstChild("HumanoidRootPart")
+			or model:FindFirstChild("UpperTorso")
+			or model:FindFirstChild("Torso")
+			or model:FindFirstChildWhichIsA("BasePart")
 	end
 
 	if model:IsA("BasePart") then
@@ -240,18 +192,6 @@ local function RestoreFullBright()
 	Lighting.ClockTime = LightingDefaults.ClockTime
 end
 
-local function ApplyAntiLag()
-	for _, v in ipairs(workspace:GetDescendants()) do
-		if v:IsA("ParticleEmitter") or v:IsA("Trail") then
-			v.Enabled = false
-		elseif v:IsA("Beam") then
-			v.Enabled = false
-		end
-	end
-
-	Lighting.GlobalShadows = false
-end
-
 local function CreateStatsUI(screenGui)
 	if StatsLabel then
 		return
@@ -296,11 +236,9 @@ local function BypassCooldowns()
 		if config and config:IsA("ModuleScript") then
 			pcall(function()
 				local data = require(config)
-				if data.SlashCooldown ~= nil then data.SlashCooldown = 0 end
-				if data.Cooldown ~= nil then data.Cooldown = 0 end
-				if data.Windup ~= nil then data.Windup = 0 end
-				if data.AttackCooldown ~= nil then data.AttackCooldown = 0 end
-				if data.PunchCooldown ~= nil then data.PunchCooldown = 0 end
+				data.SlashCooldown = 0
+				data.Cooldown = 0
+				data.Windup = 0
 			end)
 		end
 	end
@@ -330,198 +268,6 @@ local function IsKillerReal(p)
 end
 
 ---------------------------------------------------------
--- // CHARACTER CONFIG HELPERS
----------------------------------------------------------
-
-local function GetAssetsFolder()
-	return RS:FindFirstChild("Assets")
-end
-
-local function GetRoleFolder(role)
-	local assets = GetAssetsFolder()
-	if not assets then
-		return nil
-	end
-	if role == "Survivor" then
-		return assets:FindFirstChild("Survivors")
-	end
-	return assets:FindFirstChild("Killers")
-end
-
-local function FindCharacterFolder(role, selectedName)
-	local folder = GetRoleFolder(role)
-	if not folder then
-		return nil
-	end
-
-	local direct = folder:FindFirstChild(selectedName)
-	if direct then
-		return direct
-	end
-
-	for _, obj in ipairs(folder:GetChildren()) do
-		if string.lower(obj.Name) == string.lower(selectedName) then
-			return obj
-		end
-	end
-
-	return nil
-end
-
-local function GetConfigModuleFromFolder(folder)
-	if not folder then
-		return nil
-	end
-
-	local direct = folder:FindFirstChild("Config")
-	if direct and direct:IsA("ModuleScript") then
-		return direct
-	end
-
-	for _, d in ipairs(folder:GetDescendants()) do
-		if d.Name == "Config" and d:IsA("ModuleScript") then
-			return d
-		end
-	end
-
-	return nil
-end
-
-local function SafeRequire(moduleScript)
-	if not moduleScript then
-		return nil
-	end
-
-	local ok, data = pcall(require, moduleScript)
-	if ok and type(data) == "table" then
-		return data
-	end
-
-	return nil
-end
-
-local function GetSelectedName(role)
-	return role == "Survivor" and Config.SelectedSurvivor or Config.SelectedKiller
-end
-
-local function SetSelectedName(role, value)
-	if role == "Survivor" then
-		Config.SelectedSurvivor = value
-	else
-		Config.SelectedKiller = value
-	end
-end
-
-local function EnsureOverrideBucket(role, name)
-	CharacterOverrides[role][name] = CharacterOverrides[role][name] or {}
-	return CharacterOverrides[role][name]
-end
-
-local function SetOverride(role, name, key, value)
-	local bucket = EnsureOverrideBucket(role, name)
-	bucket[key] = value
-end
-
-local function ApplyOverridesToConfig(role, name)
-	local folder = FindCharacterFolder(role, name)
-	if not folder then
-		return nil, nil
-	end
-
-	local configModule = GetConfigModuleFromFolder(folder)
-	local data = SafeRequire(configModule)
-	if not data then
-		return folder, nil
-	end
-
-	local bucket = CharacterOverrides[role][name]
-	if bucket then
-		for key, value in pairs(bucket) do
-			if type(data[key]) == "number" then
-				data[key] = value
-			end
-		end
-	end
-
-	return folder, data
-end
-
-local function PublishCharacterRequest()
-	LocalPlayer:SetAttribute("SelectedSurvivorName", Config.SelectedSurvivor)
-	LocalPlayer:SetAttribute("SelectedKillerName", Config.SelectedKiller)
-	LocalPlayer:SetAttribute("RequestedCharacter", Config.RequestedCharacter)
-	LocalPlayer:SetAttribute("PlayAsRole", Config.PlayAsRole)
-end
-
-local function UseSelectedCharacter(role)
-	Config.PlayAsRole = role
-	Config.RequestedCharacter = GetSelectedName(role)
-	PublishCharacterRequest()
-end
-
-local function KeyLooksUseful(key)
-	local lower = string.lower(key)
-
-	local patterns = {
-		"damage", "cooldown", "windup", "linger", "stun", "range", "size",
-		"chance", "duration", "speed", "force", "radius", "heal", "amount",
-		"distance", "delay", "knockback", "fuse", "blind", "time", "level",
-		"bonus", "penalty", "throw", "width", "offset", "health", "limit",
-		"count", "blood", "charge", "pity", "success", "failure"
-	}
-
-	for _, pattern in ipairs(patterns) do
-		if lower:find(pattern) then
-			return true
-		end
-	end
-
-	return false
-end
-
-local function GetSliderRangeForKey(key, value)
-	local lower = string.lower(key)
-
-	if lower:find("chance") or lower:find("pity") or lower:find("success") or lower:find("failure") then
-		return 0, 100
-	elseif lower:find("damage") then
-		return 0, math.max(250, math.ceil(value * 3 + 20))
-	elseif lower:find("cooldown") or lower:find("windup") or lower:find("linger") or lower:find("duration") or lower:find("delay") or lower:find("time") or lower:find("fuse") then
-		return 0, math.max(60, math.ceil(value * 3 + 5))
-	elseif lower:find("speed") then
-		return 0, math.max(200, math.ceil(value * 3 + 10))
-	elseif lower:find("range") or lower:find("radius") or lower:find("distance") or lower:find("width") or lower:find("size") or lower:find("offset") then
-		return 0, math.max(200, math.ceil(value * 3 + 10))
-	elseif lower:find("level") then
-		return 0, 20
-	elseif lower:find("health") then
-		return 0, math.max(1000, math.ceil(value * 3 + 50))
-	elseif lower:find("limit") or lower:find("count") or lower:find("charge") then
-		return 0, math.max(20, math.ceil(value * 3 + 5))
-	elseif lower:find("force") or lower:find("knockback") then
-		return 0, math.max(200, math.ceil(value * 3 + 10))
-	elseif lower:find("heal") or lower:find("amount") or lower:find("bonus") or lower:find("penalty") then
-		return 0, math.max(250, math.ceil(value * 3 + 20))
-	end
-
-	if value <= 5 then
-		return 0, 25
-	elseif value <= 20 then
-		return 0, 100
-	elseif value <= 100 then
-		return 0, 250
-	end
-
-	return 0, math.max(500, math.ceil(value * 2))
-end
-
-local function FormatNiceKey(key)
-	local formatted = key:gsub("(%l)(%u)", "%1 %2")
-	formatted = formatted:gsub("_", " ")
-	return formatted
-end
-
----------------------------------------------------------
 -- // PLAYER INFO ESP
 ---------------------------------------------------------
 
@@ -535,8 +281,8 @@ local function EnsurePlayerInfoESP(character)
 	if not bill then
 		bill = Instance.new("BillboardGui")
 		bill.Name = "AnimalPlayerInfoBill"
-		bill.Size = UDim2.new(0, 170, 0, 52)
-		bill.StudsOffset = Vector3.new(0, 3.2, 0)
+		bill.Size = UDim2.new(0, 150, 0, 40)
+		bill.StudsOffset = Vector3.new(0, 3, 0)
 		bill.AlwaysOnTop = true
 		bill.MaxDistance = 250
 		bill.ResetOnSpawn = false
@@ -546,12 +292,10 @@ local function EnsurePlayerInfoESP(character)
 		txt.Name = "Label"
 		txt.Size = UDim2.new(1, 0, 1, 0)
 		txt.BackgroundTransparency = 1
-		txt.TextScaled = false
 		txt.TextWrapped = true
 		txt.TextSize = 13
 		txt.Font = Enum.Font.GothamBold
 		txt.TextStrokeTransparency = 0
-		txt.RichText = false
 		txt.Parent = bill
 	end
 
@@ -591,14 +335,11 @@ local function UpdatePlayerInfoESP(player)
 	local dist = GetDistanceFromLocal(root) or 0
 	local health = math.floor(humanoid.Health)
 	local maxHealth = math.floor(humanoid.MaxHealth)
-	local role = IsKillerReal(player) and "Killer" or "Survivor"
+	local isKiller = IsKillerReal(player)
 
-	bill.Enabled = Config.PlayerInfoESP or Config.DistanceESP
-	bill.Label.TextColor3 = IsKillerReal(player) and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(120, 220, 255)
-	bill.Label.Text =
-		player.Name ..
-		"\nHP: " .. health .. "/" .. maxHealth ..
-		"\nDist: " .. math.floor(dist) .. "m [" .. role .. "]"
+	bill.Enabled = Config.PlayerInfoESP
+	bill.Label.TextColor3 = isKiller and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(120, 220, 255)
+	bill.Label.Text = "HP: " .. health .. "/" .. maxHealth .. "\nDIST: " .. math.floor(dist) .. "m"
 end
 
 ---------------------------------------------------------
@@ -962,6 +703,98 @@ local function HandleGeneratorUI()
 end
 
 ---------------------------------------------------------
+-- // AUTO BLOCK BASE
+---------------------------------------------------------
+
+local function FindNearbyThreat(maxDistance)
+	local localChar = GetCharacter()
+	local localRoot = localChar and GetRootPart(localChar)
+	if not localRoot then
+		return nil
+	end
+
+	local nearestPlayer = nil
+	local nearestDistance = maxDistance
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character and IsKillerReal(p) then
+			local root = GetRootPart(p.Character)
+			local hum = p.Character:FindFirstChild("Humanoid")
+			if root and hum and hum.Health > 0 then
+				local dist = (localRoot.Position - root.Position).Magnitude
+				if dist <= nearestDistance then
+					nearestDistance = dist
+					nearestPlayer = p
+				end
+			end
+		end
+	end
+
+	return nearestPlayer, nearestDistance
+end
+
+local function TryAutoBlock()
+	local now = tick()
+	if now - AutoBlockState.LastTry < 0.12 then
+		return
+	end
+	AutoBlockState.LastTry = now
+
+	local char = GetCharacter()
+	local hum = char and char:FindFirstChild("Humanoid")
+	if not char or not hum or hum.Health <= 0 then
+		return
+	end
+
+	local threat = FindNearbyThreat(16)
+	if not threat then
+		if AutoBlockState.Holding and char:GetAttribute("Blocking") ~= nil then
+			pcall(function()
+				char:SetAttribute("Blocking", false)
+			end)
+		end
+		AutoBlockState.Holding = false
+		return
+	end
+
+	local tool = char:FindFirstChildOfClass("Tool") or LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+
+	if tool then
+		local remoteBlock = tool:FindFirstChild("Block", true)
+		if remoteBlock and remoteBlock:IsA("RemoteEvent") then
+			pcall(function()
+				remoteBlock:FireServer(true)
+			end)
+			AutoBlockState.Holding = true
+			return
+		end
+
+		local bindableBlock = tool:FindFirstChild("Block", true)
+		if bindableBlock and bindableBlock:IsA("BindableEvent") then
+			pcall(function()
+				bindableBlock:Fire(true)
+			end)
+			AutoBlockState.Holding = true
+			return
+		end
+
+		local activateOk = pcall(function()
+			tool:Activate()
+		end)
+		if activateOk then
+			AutoBlockState.Holding = true
+		end
+	end
+
+	if char:GetAttribute("Blocking") ~= nil then
+		pcall(function()
+			char:SetAttribute("Blocking", true)
+		end)
+		AutoBlockState.Holding = true
+	end
+end
+
+---------------------------------------------------------
 -- // UI
 ---------------------------------------------------------
 
@@ -1021,11 +854,13 @@ CloseBtn.MouseButton1Click:Connect(function()
 	ClearItemESP()
 	ClearGeneratorESP()
 	ClearHitboxESP()
+
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LocalPlayer and p.Character then
 			RemovePlayerInfoESP(p.Character)
 		end
 	end
+
 	DestroyStatsUI()
 	ScreenGui:Destroy()
 end)
@@ -1046,12 +881,8 @@ local function NewPage(name, id)
 	p.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	p.CanvasSize = UDim2.new()
 
-	local padding = Instance.new("UIPadding", p)
-	padding.PaddingBottom = UDim.new(0, 10)
-
 	local list = Instance.new("UIListLayout", p)
 	list.Padding = UDim.new(0, 10)
-
 	Pages[name] = p
 
 	local tabBtn = Instance.new("TextButton", Sidebar)
@@ -1089,8 +920,6 @@ end
 local VisualsTab = NewPage("VISUALS", 1)
 local MovementTab = NewPage("MOVEMENT", 2)
 local CombatTab = NewPage("COMBAT", 3)
-local SurvivalsTab = NewPage("SURVIVALS", 4)
-local KillersTab = NewPage("KILLERS", 5)
 
 ---------------------------------------------------------
 -- // UI COMPONENTS
@@ -1137,7 +966,7 @@ local function CreateSlider(parent, text, min, max, default, callback)
 
 	local label = Instance.new("TextLabel", frame)
 	label.Size = UDim2.new(1, 0, 0, 25)
-	label.Text = text .. ": " .. tostring(default)
+	label.Text = text .. ": " .. default
 	label.TextColor3 = Theme.Text
 	label.Font = Enum.Font.Gotham
 	label.BackgroundTransparency = 1
@@ -1151,21 +980,17 @@ local function CreateSlider(parent, text, min, max, default, callback)
 	Instance.new("UICorner", bar)
 
 	local fill = Instance.new("Frame", bar)
-	local div = (max - min)
-	local pct = div ~= 0 and ((default - min) / div) or 0
-	fill.Size = UDim2.new(math.clamp(pct, 0, 1), 0, 1, 0)
+	fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
 	fill.BackgroundColor3 = Theme.Accent
 	Instance.new("UICorner", fill)
 
 	local draggingSlider = false
 
 	local function UpdateSlider()
-		local barWidth = math.max(bar.AbsoluteSize.X, 1)
-		local pctNow = math.clamp((UIS:GetMouseLocation().X - bar.AbsolutePosition.X) / barWidth, 0, 1)
-		fill.Size = UDim2.new(pctNow, 0, 1, 0)
-		local raw = min + (max - min) * pctNow
-		local val = math.floor(raw + 0.5)
-		label.Text = text .. ": " .. tostring(val)
+		local pct = math.clamp((UIS:GetMouseLocation().X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		fill.Size = UDim2.new(pct, 0, 1, 0)
+		local val = math.floor(min + (max - min) * pct)
+		label.Text = text .. ": " .. val
 		callback(val)
 	end
 
@@ -1188,159 +1013,6 @@ local function CreateSlider(parent, text, min, max, default, callback)
 			draggingSlider = false
 		end
 	end)
-
-	return frame
-end
-
-local function CreateCycleButton(parent, text, values, defaultValue, callback)
-	local btn = Instance.new("TextButton", parent)
-	btn.Size = UDim2.new(1, -10, 0, 44)
-	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-	btn.TextColor3 = Theme.Text
-	btn.Font = Enum.Font.GothamSemibold
-	btn.TextSize = 14
-	Instance.new("UICorner", btn)
-
-	local index = 1
-	for i, v in ipairs(values) do
-		if v == defaultValue then
-			index = i
-			break
-		end
-	end
-
-	local function Refresh()
-		btn.Text = text .. ": " .. tostring(values[index] or "N/A")
-		callback(values[index])
-	end
-
-	btn.MouseButton1Click:Connect(function()
-		interactingWithControl = true
-		if #values == 0 then
-			return
-		end
-		index += 1
-		if index > #values then
-			index = 1
-		end
-		Refresh()
-	end)
-
-	Refresh()
-	return btn
-end
-
-local function CreateButton(parent, text, callback)
-	local btn = Instance.new("TextButton", parent)
-	btn.Size = UDim2.new(1, -10, 0, 44)
-	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-	btn.Text = text
-	btn.TextColor3 = Theme.Text
-	btn.Font = Enum.Font.GothamSemibold
-	btn.TextSize = 14
-	Instance.new("UICorner", btn)
-
-	btn.MouseButton1Click:Connect(function()
-		interactingWithControl = true
-		callback()
-	end)
-
-	return btn
-end
-
-local function CreateSectionLabel(parent, text)
-	local lbl = Instance.new("TextLabel", parent)
-	lbl.Size = UDim2.new(1, -10, 0, 26)
-	lbl.BackgroundTransparency = 1
-	lbl.Text = text
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 15
-	lbl.TextColor3 = Theme.Accent
-	return lbl
-end
-
-local function ClearDynamicPage(page)
-	for _, child in ipairs(page:GetChildren()) do
-		if not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
-			child:Destroy()
-		end
-	end
-end
-
-local RebuildPageSurvivors
-local RebuildPageKillers
-
-local function BuildDynamicConfigControls(page, role)
-	local selectedName = GetSelectedName(role)
-	local folder, data = ApplyOverridesToConfig(role, selectedName)
-
-	CreateSectionLabel(page, role == "Survivor" and "Selecionar Survivor" or "Selecionar Killer")
-
-	local nameList = role == "Survivor" and SurvivorNames or KillerNames
-	CreateCycleButton(page, role, nameList, selectedName, function(v)
-		if v then
-			SetSelectedName(role, v)
-			if role == "Survivor" then
-				RebuildPageSurvivors()
-			else
-				RebuildPageKillers()
-			end
-		end
-	end)
-
-	CreateButton(page, role == "Survivor" and "Jogar com Survivor Selecionado" or "Jogar com Killer Selecionado", function()
-		UseSelectedCharacter(role)
-	end)
-
-	CreateSectionLabel(page, "Personagem Atual: " .. tostring(selectedName))
-
-	if not folder then
-		CreateSectionLabel(page, "Pasta não encontrada em Assets/" .. (role == "Survivor" and "Survivors" or "Killers"))
-		return
-	end
-
-	if not data then
-		CreateSectionLabel(page, "Config não encontrado ou require falhou")
-		return
-	end
-
-	local numericKeys = {}
-	for key, value in pairs(data) do
-		if type(key) == "string" and type(value) == "number" and KeyLooksUseful(key) then
-			table.insert(numericKeys, key)
-		end
-	end
-	table.sort(numericKeys)
-
-	if #numericKeys == 0 then
-		CreateSectionLabel(page, "Esse personagem não expôs números úteis no Config")
-		return
-	end
-
-	CreateSectionLabel(page, "Opções do Script")
-
-	for _, key in ipairs(numericKeys) do
-		local currentValue = data[key]
-		local min, max = GetSliderRangeForKey(key, currentValue)
-
-		CreateSlider(page, FormatNiceKey(key), min, max, currentValue, function(v)
-			SetOverride(role, selectedName, key, v)
-			if type(data[key]) == "number" then
-				data[key] = v
-			end
-		end)
-	end
-end
-
-RebuildPageSurvivors = function()
-	ClearDynamicPage(SurvivalsTab)
-	BuildDynamicConfigControls(SurvivalsTab, "Survivor")
-end
-
-RebuildPageKillers = function()
-	ClearDynamicPage(KillersTab)
-	BuildDynamicConfigControls(KillersTab, "Killer")
 end
 
 ---------------------------------------------------------
@@ -1364,20 +1036,9 @@ CreateToggle(VisualsTab, "ESP Survivors", function(v)
 	Config.SurvivorESP = v
 end)
 
-CreateToggle(VisualsTab, "ESP Players Info", function(v)
+CreateToggle(VisualsTab, "ESP Vida/Distancia", function(v)
 	Config.PlayerInfoESP = v
-	if not v and not Config.DistanceESP then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LocalPlayer and p.Character then
-				RemovePlayerInfoESP(p.Character)
-			end
-		end
-	end
-end)
-
-CreateToggle(VisualsTab, "Distance ESP", function(v)
-	Config.DistanceESP = v
-	if not v and not Config.PlayerInfoESP then
+	if not v then
 		for _, p in ipairs(Players:GetPlayers()) do
 			if p ~= LocalPlayer and p.Character then
 				RemovePlayerInfoESP(p.Character)
@@ -1414,10 +1075,6 @@ CreateToggle(VisualsTab, "Mostrar Stats", function(v)
 	end
 end)
 
-CreateToggle(VisualsTab, "Anti Lag", function(v)
-	Config.AntiLag = v
-end)
-
 CreateSlider(MovementTab, "Velocidade", 16, 250, 16, function(v)
 	Config.Speed = v
 	local hum = GetHumanoid()
@@ -1452,9 +1109,18 @@ CreateToggle(CombatTab, "Auto Heal", function(v)
 	Config.AutoHeal = v
 end)
 
-RebuildPageSurvivors()
-RebuildPageKillers()
-PublishCharacterRequest()
+CreateToggle(CombatTab, "Auto Block", function(v)
+	Config.AutoBlock = v
+	if not v then
+		AutoBlockState.Holding = false
+		local char = GetCharacter()
+		if char and char:GetAttribute("Blocking") ~= nil then
+			pcall(function()
+				char:SetAttribute("Blocking", false)
+			end)
+		end
+	end
+end)
 
 ---------------------------------------------------------
 -- // CHARACTER REAPPLY
@@ -1472,8 +1138,6 @@ LocalPlayer.CharacterAdded:Connect(function(Char)
 	if Config.InfStamina then
 		SetInfiniteStamina(true)
 	end
-
-	PublishCharacterRequest()
 end)
 
 ---------------------------------------------------------
@@ -1539,13 +1203,9 @@ RunService.Heartbeat:Connect(function()
 		end
 	end
 
-	if Config.AntiLag then
-		ApplyAntiLag()
+	if Config.AutoBlock then
+		TryAutoBlock()
 	end
-
-	ApplyOverridesToConfig("Survivor", Config.SelectedSurvivor)
-	ApplyOverridesToConfig("Killer", Config.SelectedKiller)
-	PublishCharacterRequest()
 end)
 
 ---------------------------------------------------------
@@ -1579,7 +1239,7 @@ end)
 
 task.spawn(function()
 	while task.wait(0.35) do
-		local anyPlayerEsp = Config.KillerESP or Config.SurvivorESP or Config.PlayerInfoESP or Config.DistanceESP
+		local anyPlayerEsp = Config.KillerESP or Config.SurvivorESP or Config.PlayerInfoESP
 
 		if not anyPlayerEsp then
 			for _, p in ipairs(Players:GetPlayers()) do
@@ -1615,7 +1275,7 @@ task.spawn(function()
 					highlight:Destroy()
 				end
 
-				if Config.PlayerInfoESP or Config.DistanceESP then
+				if Config.PlayerInfoESP then
 					UpdatePlayerInfoESP(p)
 				else
 					RemovePlayerInfoESP(p.Character)
